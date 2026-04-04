@@ -1,0 +1,9 @@
+{
+  "name": "MedFlow AI",
+  "description": "A premium AI-powered healthcare appointment booking system featuring smart scheduling, symptom analysis, and emergency response.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ]
+}

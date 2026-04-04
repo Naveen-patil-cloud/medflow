@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: users
+    // Fields: uid, email, displayName, role, photoURL, createdAt, specialization, experience, workingHours, isVerified
+    //
+    // Collection: appointments
+    // Fields: patientId, doctorId, patientName, doctorName, date, startTime, endTime, status, symptoms, isEmergency, createdAt
+    //
+    // Collection: reviews
+    // Fields: patientId, doctorId, rating, comment, createdAt
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         request.auth.token.email == "inack.ro14@gmail.com");
+    }
+    function isDoctor() {
+      return isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'doctor';
+    }
+
+    // User Validation
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+             data.uid is string &&
+             data.email is string &&
+             data.role in ['patient', 'doctor', 'admin'];
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role != 'admin';
+      allow update: if isAuthenticated() && (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data) && 
+                    (isOwner(userId) ? (
+                      request.resource.data.role == resource.data.role &&
+                      request.resource.data.isVerified == resource.data.isVerified &&
+                      request.resource.data.verificationStatus == resource.data.verificationStatus
+                    ) : true);
+    }
+
+    match /appointments/{appointmentId} {
+      // Allow read if user is patient, doctor, or admin
+      // Also allow read for all authenticated users to check for booked slots
+      // Note: In a production app, you should use a separate collection for public slot status to protect patient privacy.
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (request.auth.uid == request.resource.data.patientId || isAdmin());
+      allow update: if isAuthenticated() && (
+        request.auth.uid == resource.data.patientId || 
+        request.auth.uid == resource.data.doctorId || 
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.patientId;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.patientId || isAdmin());
+    }
+
+    match /availability/{doctorId} {
+      allow read: if true;
+      allow write: if isAuthenticated() && (request.auth.uid == doctorId || isAdmin());
+    }
+  }
+}
