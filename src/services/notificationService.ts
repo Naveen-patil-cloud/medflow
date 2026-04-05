@@ -1,62 +1,64 @@
-import { db, collection, addDoc, query, where, onSnapshot, updateDoc, doc, getDocs } from '../firebase';
-import { Notification } from '../types';
+import { supabase } from '../lib/supabase';
 
 export const createNotification = async (
   userId: string,
   title: string,
   message: string,
-  type: Notification['type'],
+  type: string = 'system',
   link?: string
 ) => {
   try {
-    await addDoc(collection(db, 'notifications'), {
-      userId,
-      title,
-      message,
-      type,
-      read: false,
-      createdAt: new Date().toISOString(),
-      link: link || ''
-    });
+    const { error } = await supabase
+      .from('notifications')
+      .insert({
+        userId,
+        title,
+        message,
+        type,
+        read: false,
+        createdAt: new Date().toISOString(),
+        link: link || null,
+      });
+    if (error) console.error('Failed to create notification:', error);
   } catch (error) {
-    console.error('Failed to create notification:', error);
+    console.error('Error creating notification:', error);
   }
 };
 
-export const markAsRead = async (notificationId: string) => {
-  try {
-    await updateDoc(doc(db, 'notifications', notificationId), { read: true });
-  } catch (error) {
-    console.error('Failed to mark notification as read:', error);
-  }
+export const getUserNotifications = async (userId: string) => {
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('*')
+    .eq('userId', userId)
+    .order('createdAt', { ascending: false });
+  return data || [];
 };
 
-export const markAllAsRead = async (userId: string) => {
-  try {
-    const q = query(
-      collection(db, 'notifications'),
-      where('userId', '==', userId),
-      where('read', '==', false)
-    );
-    const snapshot = await getDocs(q);
-    const updates = snapshot.docs.map(d => updateDoc(doc(db, 'notifications', d.id), { read: true }));
-    await Promise.all(updates);
-  } catch (error) {
-    console.error('Failed to mark all as read:', error);
-  }
+export const markNotificationRead = async (notificationId: string) => {
+  await supabase
+    .from('notifications')
+    .update({ read: true })
+    .eq('id', notificationId);
 };
 
-export const getRelativeTime = (dateStr: string): string => {
-  const now = new Date();
-  const date = new Date(dateStr);
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMs / 3600000);
-  const diffDays = Math.floor(diffMs / 86400000);
+export const markAllNotificationsRead = async (userId: string) => {
+  await supabase
+    .from('notifications')
+    .update({ read: true })
+    .eq('userId', userId)
+    .eq('read', false);
+};
 
-  if (diffMins < 1) return 'Just now';
-  if (diffMins < 60) return `${diffMins}m ago`;
-  if (diffHours < 24) return `${diffHours}h ago`;
-  if (diffDays < 7) return `${diffDays}d ago`;
-  return date.toLocaleDateString();
+export const subscribeToNotifications = (userId: string, callback: (notifications: any[]) => void) => {
+  // Initial fetch
+  getUserNotifications(userId).then(callback);
+
+  // Realtime subscription
+  const channel = supabase.channel(`notifications-${userId}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `userId=eq.${userId}` }, () => {
+      getUserNotifications(userId).then(callback);
+    })
+    .subscribe();
+
+  return () => { supabase.removeChannel(channel); };
 };

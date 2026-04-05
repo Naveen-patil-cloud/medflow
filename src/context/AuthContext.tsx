@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { auth, db, onAuthStateChanged, doc, getDoc, setDoc } from '../firebase';
+import { auth, onAuthStateChanged } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { UserProfile } from '../types';
 import { User } from 'firebase/auth';
-import { handleFirestoreError, OperationType } from '../lib/firebaseUtils';
 
 interface AuthContextType {
   user: User | null;
@@ -23,15 +23,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setUser(user);
       if (user) {
-        const path = `users/${user.uid}`;
         try {
-          const docRef = doc(db, 'users', user.uid);
-          const docSnap = await getDoc(docRef);
-          
-          if (docSnap.exists()) {
-            setProfile(docSnap.data() as UserProfile);
+          // Fetch profile from Supabase
+          const { data, error } = await supabase
+            .from('users')
+            .select('*')
+            .eq('uid', user.uid)
+            .single();
+
+          if (data && !error) {
+            setProfile(data as UserProfile);
           } else {
-            // Create default profile if not exists
+            // Create default profile in Supabase if not exists
             const newProfile: UserProfile = {
               uid: user.uid,
               email: user.email || '',
@@ -40,15 +43,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               photoURL: user.photoURL || `https://ui-avatars.com/api/?name=${user.displayName || 'User'}&background=random`,
               createdAt: new Date().toISOString(),
             };
-            try {
-              await setDoc(docRef, newProfile);
-              setProfile(newProfile);
-            } catch (error) {
-              handleFirestoreError(error, OperationType.WRITE, path);
+            const { error: insertError } = await supabase
+              .from('users')
+              .upsert(newProfile);
+
+            if (insertError) {
+              console.error('Failed to create user profile:', insertError);
             }
+            setProfile(newProfile);
           }
         } catch (error) {
-          handleFirestoreError(error, OperationType.GET, path);
+          console.error('Error fetching user profile:', error);
         }
       } else {
         setProfile(null);

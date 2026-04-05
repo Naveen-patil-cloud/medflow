@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { db, collection, query, where, onSnapshot } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { UserProfile } from '../types';
 import { motion } from 'framer-motion';
 import { Search, MapPin, Star, Award, Clock, ChevronRight, Stethoscope, Briefcase, GraduationCap } from 'lucide-react';
@@ -12,18 +12,24 @@ const Doctors = () => {
   const [selectedSpecialization, setSelectedSpecialization] = useState('All');
 
   useEffect(() => {
-    const q = query(
-      collection(db, 'users'),
-      where('role', '==', 'doctor'),
-      where('isVerified', '==', true)
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      setDoctors(snapshot.docs.map(doc => doc.data() as UserProfile));
+    const fetchDoctors = async () => {
+      const { data } = await supabase
+        .from('users')
+        .select('*')
+        .eq('role', 'doctor')
+        .eq('isVerified', true);
+      if (data) setDoctors(data as UserProfile[]);
       setLoading(false);
-    });
+    };
+    fetchDoctors();
 
-    return () => unsubscribe();
+    const channel = supabase.channel('doctors-list')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, () => {
+        fetchDoctors();
+      })
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
   }, []);
 
   const specializations = ['All', ...new Set(doctors.map(d => d.specialization).filter(Boolean) as string[])];

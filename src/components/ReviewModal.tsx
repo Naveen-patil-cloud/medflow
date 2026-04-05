@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Star, X, Send } from 'lucide-react';
-import { db, addDoc, collection } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { toast } from 'react-hot-toast';
 
 interface ReviewModalProps {
@@ -18,14 +18,13 @@ const ReviewModal = ({ appointment, onClose }: ReviewModalProps) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await addDoc(collection(db, 'reviews'), {
+      await supabase.from('reviews').insert({
         patientId: appointment.patientId,
         doctorId: appointment.doctorId,
         patientName: appointment.patientName,
         rating,
         comment,
         createdAt: new Date().toISOString(),
-        appointmentId: appointment.id
       });
       toast.success('Review submitted! Thank you.');
       onClose();

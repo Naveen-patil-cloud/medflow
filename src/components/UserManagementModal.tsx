@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { UserProfile } from '../types';
-import { db, doc, updateDoc, deleteDoc } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { motion } from 'framer-motion';
 import { X, User, Mail, Phone, MapPin, Calendar, Shield, Save, Trash2, AlertCircle } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -21,7 +21,7 @@ const UserManagementModal: React.FC<Props> = ({ user, onClose, onUpdate }) => {
     setSaving(true);
     try {
       const { uid, ...updateData } = formData;
-      await updateDoc(doc(db, 'users', user.uid), updateData as any);
+      await supabase.from('users').update(updateData as any).eq('uid', user.uid);
       toast.success('User updated successfully!');
       setEditing(false);
       onUpdate();
@@ -35,7 +35,7 @@ const UserManagementModal: React.FC<Props> = ({ user, onClose, onUpdate }) => {
 
   const handleDelete = async () => {
     try {
-      await deleteDoc(doc(db, 'users', user.uid));
+      await supabase.from('users').delete().eq('uid', user.uid);
       toast.success('User removed successfully');
       onClose();
       onUpdate();
@@ -48,7 +48,7 @@ const UserManagementModal: React.FC<Props> = ({ user, onClose, onUpdate }) => {
   const handleToggleStatus = async () => {
     try {
       const newStatus = formData.isVerified ? false : true;
-      await updateDoc(doc(db, 'users', user.uid), { isVerified: newStatus, verificationStatus: newStatus ? 'approved' : 'rejected' });
+      await supabase.from('users').update({ isVerified: newStatus, verificationStatus: newStatus ? 'approved' : 'rejected' }).eq('uid', user.uid);
       setFormData({ ...formData, isVerified: newStatus });
       toast.success(newStatus ? 'User activated' : 'User deactivated');
       onUpdate();

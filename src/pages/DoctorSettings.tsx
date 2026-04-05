@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { db, doc, updateDoc } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { motion } from 'framer-motion';
 import { Clock, Calendar, Save, ShieldCheck, User, Stethoscope, Briefcase } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -47,12 +47,12 @@ const DoctorSettings = () => {
     if (!profile) return;
     setSaving(true);
     try {
-      await updateDoc(doc(db, 'users', profile.uid), {
+      await supabase.from('users').update({
         ...formData,
         qualifications: formData.qualifications.split(',').map(q => q.trim()),
         certifications: formData.certifications.split(',').map(c => c.trim()),
         workingHours
-      });
+      }).eq('uid', profile.uid);
       toast.success('Profile updated successfully');
     } catch (error) {
       console.error(error);

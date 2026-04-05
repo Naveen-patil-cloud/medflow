@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { db, doc, updateDoc } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { motion } from 'framer-motion';
 import { User, Mail, Phone, MapPin, Activity, ShieldCheck, Plus, Trash2, Save, Users } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -55,7 +55,7 @@ const Profile = () => {
     const formData = new FormData(form);
     
     try {
-      await updateDoc(doc(db, 'users', profile.uid), {
+      await supabase.from('users').update({
         firstName: formData.get('firstName'),
         lastName: formData.get('lastName'),
         displayName: `${formData.get('firstName')} ${formData.get('lastName')}`.trim(),
@@ -67,7 +67,7 @@ const Profile = () => {
         address: formData.get('address'),
         medicalHistory,
         familyMembers
-      });
+      }).eq('uid', profile.uid);
       toast.success('Profile updated successfully');
     } catch (error) {
       console.error(error);

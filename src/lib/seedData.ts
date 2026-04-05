@@ -1,4 +1,4 @@
-import { db, doc, setDoc } from '../firebase';
+import { supabase } from './supabase';
 
 const doctors = [
   {
@@ -53,7 +53,7 @@ const doctors = [
 
 export const seedDoctors = async () => {
   for (const doctor of doctors) {
-    await setDoc(doc(db, 'users', doctor.uid), doctor);
+    await supabase.from('users').upsert(doctor);
   }
   console.log('Doctors seeded successfully');
 };

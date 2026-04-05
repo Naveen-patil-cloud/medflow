@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { CheckCircle2, Zap, Star, ShieldCheck, ArrowRight, CreditCard } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { db, doc, updateDoc } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { toast } from 'react-hot-toast';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements } from '@stripe/react-stripe-js';
@@ -58,12 +58,12 @@ const Plans = () => {
       // Free plan doesn't need checkout
       setLoading('free');
       try {
-        await updateDoc(doc(db, 'users', profile.uid), {
+        await supabase.from('users').update({
           subscription: {
             type: 'free',
             expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
           }
-        });
+        }).eq('uid', profile.uid);
         toast.success(`Successfully subscribed to FREE plan!`);
       } catch (error) {
         toast.error('Subscription failed');
@@ -80,12 +80,12 @@ const Plans = () => {
     if (!profile || !selectedPlan) return;
     
     try {
-      await updateDoc(doc(db, 'users', profile.uid), {
+      await supabase.from('users').update({
         subscription: {
           type: selectedPlan.id,
           expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
         }
-      });
+      }).eq('uid', profile.uid);
       toast.success(`Successfully subscribed to ${selectedPlan.name.toUpperCase()}!`);
       setSelectedPlan(null);
     } catch (error) {

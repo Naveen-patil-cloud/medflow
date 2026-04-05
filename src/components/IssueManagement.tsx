@@ -1,11 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { db, collection, addDoc, onSnapshot, updateDoc, doc, query, orderBy } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { Issue, IssueHistoryEntry } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, CheckCircle, Clock, MessageSquare, Plus, Search, Filter, X, ChevronRight, ArrowUpRight } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { getRelativeTime } from '../services/notificationService';
+
+const getRelativeTime = (dateStr: string) => {
+  const diff = Date.now() - new Date(dateStr).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+};
 
 const CATEGORIES = [
   { value: 'technical', label: 'Technical', color: 'bg-blue-100 text-blue-700' },
@@ -48,13 +58,22 @@ const IssueManagement = () => {
   });
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(collection(db, 'issues'), (snapshot) => {
-      const issueData = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Issue));
-      issueData.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setIssues(issueData);
+    const fetchIssues = async () => {
+      const { data } = await supabase.from('issues').select('*').order('createdAt', { ascending: false });
+      if (data) setIssues(data as Issue[]);
       setLoading(false);
-    });
-    return () => unsubscribe();
+    };
+    fetchIssues();
+
+    const channel = supabase.channel('issues-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'issues' }, () => {
+        supabase.from('issues').select('*').order('createdAt', { ascending: false }).then(({ data }) => {
+          if (data) setIssues(data as Issue[]);
+        });
+      })
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
   }, []);
 
   const handleCreateIssue = async () => {
@@ -76,7 +95,7 @@ const IssueManagement = () => {
         updatedAt: new Date().toISOString(),
       };
 
-      await addDoc(collection(db, 'issues'), issue);
+      await supabase.from('issues').insert(issue);
       toast.success('Issue created successfully!');
       setShowCreateForm(false);
       setNewIssue({ title: '', description: '', category: 'technical', priority: 'medium' });
@@ -96,12 +115,12 @@ const IssueManagement = () => {
         note: note || undefined,
       };
 
-      await updateDoc(doc(db, 'issues', issue.id), {
+      await supabase.from('issues').update({
         status: newStatus,
         resolution: newStatus === 'resolved' ? (note || '') : (issue.resolution || ''),
         history: [...(issue.history || []), historyEntry],
         updatedAt: new Date().toISOString(),
-      });
+      }).eq('id', issue.id);
       toast.success(`Issue ${newStatus.replace('_', ' ')}!`);
       setResolutionNote('');
       setSelectedIssue(null);

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { db, doc, updateDoc, onSnapshot } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { motion } from 'framer-motion';
 import { ShieldCheck, Upload, FileText, CheckCircle, AlertCircle, Clock, PartyPopper } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -25,12 +25,10 @@ const DoctorVerification = () => {
   useEffect(() => {
     if (!profile) return;
 
-    const unsubscribe = onSnapshot(doc(db, 'users', profile.uid), (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        const newStatus = data.verificationStatus;
+    const channel = supabase.channel(`verification-${profile.uid}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'users', filter: `uid=eq.${profile.uid}` }, (payload) => {
+        const newStatus = (payload.new as any).verificationStatus;
         
-        // Detect status change
         if (liveStatus === 'pending' && newStatus === 'approved') {
           toast.success('🎉 Your profile has been verified! Redirecting to dashboard...', { duration: 5000 });
           setTimeout(() => navigate('/doctor-dashboard'), 3000);
@@ -39,10 +37,10 @@ const DoctorVerification = () => {
         }
 
         setLiveStatus(newStatus);
-      }
-    });
+      })
+      .subscribe();
 
-    return () => unsubscribe();
+    return () => { supabase.removeChannel(channel); };
   }, [profile, liveStatus, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -61,14 +59,14 @@ const DoctorVerification = () => {
         documentURL = `https://example.com/docs/${file.name}`;
       }
 
-      await updateDoc(doc(db, 'users', profile.uid), {
+      await supabase.from('users').update({
         ...formData,
         qualifications: formData.qualifications.split(',').map(q => q.trim()),
         verificationStatus: 'pending',
         verificationDocumentURL: documentURL,
         isVerified: false,
-        rejectionReason: '' // Clear previous rejection
-      });
+        rejectionReason: ''
+      }).eq('uid', profile.uid);
 
       toast.success('Verification request submitted successfully!');
     } catch (error) {

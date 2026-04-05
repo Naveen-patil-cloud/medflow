@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, Zap, Phone, MapPin, Activity, ShieldAlert, ChevronRight, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { db, addDoc, collection } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { toast } from 'react-hot-toast';
 
 const Emergency = () => {
@@ -31,9 +31,9 @@ const Emergency = () => {
     // Simulate finding nearest doctor
     setTimeout(async () => {
       try {
-        await addDoc(collection(db, 'appointments'), {
+        await supabase.from('appointments').insert({
           patientId: profile.uid,
-          doctorId: 'emergency-doctor-id', // Mock ID
+          doctorId: 'emergency-doctor-id',
           patientName: profile.displayName,
           doctorName: 'Emergency Specialist',
           date: new Date().toISOString().split('T')[0],

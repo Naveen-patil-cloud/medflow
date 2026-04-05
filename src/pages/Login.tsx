@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { auth, googleProvider, signInWithPopup, db, doc, getDoc, setDoc, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, storage, ref, uploadBytes, getDownloadURL } from '../firebase';
+import { auth, googleProvider, signInWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, storage, ref, uploadBytes, getDownloadURL } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Stethoscope, Mail, Lock, ArrowRight, ShieldCheck, User, Heart, Briefcase, Building, MapPin, Activity, Phone, Camera, Calendar, Upload, Key } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { UserRole } from '../types';
-import { handleFirestoreError, OperationType } from '../lib/firebaseUtils';
 
 const Login = () => {
   const [loading, setLoading] = useState(false);
@@ -75,8 +75,8 @@ const Login = () => {
 
   const redirectBasedOnRole = (userRole: UserRole) => {
     if (userRole === 'doctor') navigate('/doctor-dashboard');
-    else if (userRole === 'admin') navigate('/admin');
-    else navigate('/dashboard');
+    else if (userRole === 'admin') navigate('/admin-dashboard');
+    else navigate('/patient-dashboard');
   };
 
   const handleGoogleLogin = async () => {
@@ -85,11 +85,13 @@ const Login = () => {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
       
-      const docRef = doc(db, 'users', user.uid);
-      const docSnap = await getDoc(docRef);
+      const { data: profile, error } = await supabase
+        .from('users')
+        .select('*')
+        .eq('uid', user.uid)
+        .single();
       
-      if (docSnap.exists()) {
-        const profile = docSnap.data();
+      if (profile && !error) {
         toast.success('Successfully logged in!');
         redirectBasedOnRole(profile.role);
       } else {
@@ -115,20 +117,18 @@ const Login = () => {
     try {
       const result = await signInWithEmailAndPassword(auth, email, password);
       const user = result.user;
-      const path = `users/${user.uid}`;
-      try {
-        const docRef = doc(db, 'users', user.uid);
-        const docSnap = await getDoc(docRef);
-        
-        if (docSnap.exists()) {
-          const profile = docSnap.data();
-          toast.success('Successfully logged in!');
-          redirectBasedOnRole(profile.role);
-        } else {
-          toast.error('User profile not found.');
-        }
-      } catch (error) {
-        handleFirestoreError(error, OperationType.GET, path);
+      
+      const { data: profile, error: dbError } = await supabase
+        .from('users')
+        .select('*')
+        .eq('uid', user.uid)
+        .single();
+      
+      if (profile && !dbError) {
+        toast.success('Successfully logged in!');
+        redirectBasedOnRole(profile.role);
+      } else {
+        toast.error('User profile not found.');
       }
     } catch (error: any) {
       console.error(error);
@@ -229,13 +229,16 @@ const Login = () => {
       // Remove any undefined fields just in case
       Object.keys(profileData).forEach(key => profileData[key] === undefined && delete profileData[key]);
       
-      const path = `users/${user.uid}`;
-      try {
-        await setDoc(doc(db, 'users', user.uid), profileData);
+      const { error: dbError } = await supabase
+        .from('users')
+        .upsert(profileData);
+      
+      if (dbError) {
+        console.error('Failed to save profile:', dbError);
+        toast.error('Failed to save user profile.');
+      } else {
         toast.success('Account created successfully!');
         redirectBasedOnRole(role);
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
       }
     } catch (error: any) {
       if (error.code === 'auth/email-already-in-use') {
@@ -280,13 +283,16 @@ const Login = () => {
       // Remove any undefined fields just in case
       Object.keys(profileData).forEach(key => profileData[key] === undefined && delete profileData[key]);
       
-      const path = `users/${tempUser.uid}`;
-      try {
-        await setDoc(doc(db, 'users', tempUser.uid), profileData);
+      const { error: dbError } = await supabase
+        .from('users')
+        .upsert(profileData);
+      
+      if (dbError) {
+        console.error('Failed to save profile:', dbError);
+        toast.error('Failed to save user profile.');
+      } else {
         toast.success('Registration complete!');
         redirectBasedOnRole(role);
-      } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
       }
     } catch (error: any) {
       console.error(error);

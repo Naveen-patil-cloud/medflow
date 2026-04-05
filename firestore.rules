@@ -12,6 +12,12 @@ service cloud.firestore {
     //
     // Collection: reviews
     // Fields: patientId, doctorId, rating, comment, createdAt
+    //
+    // Collection: notifications
+    // Fields: userId, title, message, type, read, createdAt, link
+    //
+    // Collection: issues
+    // Fields: reportedBy, reporterName, reporterRole, title, description, category, priority, status, history, createdAt, updatedAt
     // ===============================================================
 
     // Helper Functions
@@ -40,19 +46,17 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role != 'admin';
+      allow create: if isAuthenticated() && (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data);
       allow update: if isAuthenticated() && (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data) && 
                     (isOwner(userId) ? (
                       request.resource.data.role == resource.data.role &&
                       request.resource.data.isVerified == resource.data.isVerified &&
                       request.resource.data.verificationStatus == resource.data.verificationStatus
                     ) : true);
+      allow delete: if isAdmin();
     }
 
     match /appointments/{appointmentId} {
-      // Allow read if user is patient, doctor, or admin
-      // Also allow read for all authenticated users to check for booked slots
-      // Note: In a production app, you should use a separate collection for public slot status to protect patient privacy.
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && (request.auth.uid == request.resource.data.patientId || isAdmin());
       allow update: if isAuthenticated() && (
@@ -72,6 +76,25 @@ service cloud.firestore {
     match /availability/{doctorId} {
       allow read: if true;
       allow write: if isAuthenticated() && (request.auth.uid == doctorId || isAdmin());
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
+    }
+
+    match /issues/{issueId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.reportedBy || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // Connection test document
+    match /test/{docId} {
+      allow read: if true;
     }
   }
 }

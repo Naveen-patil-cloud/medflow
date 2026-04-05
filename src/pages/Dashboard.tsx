@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { db, collection, query, where, onSnapshot, Timestamp } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { Appointment, UserProfile, Notification as NotificationType } from '../types';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, Clock, MessageSquare, Search, Activity, ChevronRight, User, Star, MapPin, Zap, Briefcase, Download, BarChart3, Bell, CheckCircle, X } from 'lucide-react';
@@ -12,7 +12,21 @@ import { toast } from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
 import ReviewModal from '../components/ReviewModal';
 import AIChatbot from '../components/AIChatbot';
-import { markAsRead, markAllAsRead, getRelativeTime } from '../services/notificationService';
+
+const markAsRead = async (id: string) => {
+  await supabase.from('notifications').update({ read: true }).eq('id', id);
+};
+
+const getRelativeTime = (dateStr: string) => {
+  const diff = Date.now() - new Date(dateStr).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+};
 
 const Dashboard = () => {
   const { profile } = useAuth();
@@ -51,45 +65,51 @@ const Dashboard = () => {
   useEffect(() => {
     if (!profile) return;
 
-    // Appointments listener
-    const q = query(
-      collection(db, 'appointments'),
-      where('patientId', '==', profile.uid)
-    );
+    const fetchData = async () => {
+      // Appointments
+      const { data: appData } = await supabase.from('appointments').select('*').eq('patientId', profile.uid);
+      if (appData) {
+        const now = new Date();
+        const upcoming = (appData as Appointment[]).filter(a => new Date(a.date) >= now && a.status !== 'cancelled').sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+        const past = (appData as Appointment[]).filter(a => new Date(a.date) < now || a.status === 'cancelled').sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setAppointments(upcoming);
+        setPastAppointments(past);
+      }
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const apps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Appointment));
-      const now = new Date();
-      const upcoming = apps.filter(a => new Date(a.date) >= now && a.status !== 'cancelled').sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-      const past = apps.filter(a => new Date(a.date) < now || a.status === 'cancelled').sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      
-      setAppointments(upcoming);
-      setPastAppointments(past);
-    });
+      // Notifications
+      const { data: notifData } = await supabase.from('notifications').select('*').eq('userId', profile.uid).order('createdAt', { ascending: false });
+      if (notifData) setNotifications(notifData as NotificationType[]);
 
-    // Real-time notifications from Firestore
-    const notifQ = query(
-      collection(db, 'notifications'),
-      where('userId', '==', profile.uid)
-    );
+      // Doctors
+      const { data: docData } = await supabase.from('users').select('*').eq('role', 'doctor');
+      if (docData) setDoctors(docData as UserProfile[]);
+    };
+    fetchData();
 
-    const notifUnsubscribe = onSnapshot(notifQ, (snapshot) => {
-      const notifs = snapshot.docs
-        .map(d => ({ id: d.id, ...d.data() } as NotificationType))
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setNotifications(notifs);
-    });
+    // Realtime subscriptions
+    const appChannel = supabase.channel('dashboard-appointments')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments', filter: `patientId=eq.${profile.uid}` }, () => {
+        supabase.from('appointments').select('*').eq('patientId', profile.uid).then(({ data }) => {
+          if (data) {
+            const now = new Date();
+            setAppointments((data as Appointment[]).filter(a => new Date(a.date) >= now && a.status !== 'cancelled').sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()));
+            setPastAppointments((data as Appointment[]).filter(a => new Date(a.date) < now || a.status === 'cancelled').sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+          }
+        });
+      })
+      .subscribe();
 
-    // Fetch doctors
-    const dq = query(collection(db, 'users'), where('role', '==', 'doctor'));
-    const dUnsubscribe = onSnapshot(dq, (snapshot) => {
-      setDoctors(snapshot.docs.map(doc => doc.data() as UserProfile));
-    });
+    const notifChannel = supabase.channel('dashboard-notifications')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `userId=eq.${profile.uid}` }, () => {
+        supabase.from('notifications').select('*').eq('userId', profile.uid).order('createdAt', { ascending: false }).then(({ data }) => {
+          if (data) setNotifications(data as NotificationType[]);
+        });
+      })
+      .subscribe();
 
     return () => {
-      unsubscribe();
-      notifUnsubscribe();
-      dUnsubscribe();
+      supabase.removeChannel(appChannel);
+      supabase.removeChannel(notifChannel);
     };
   }, [profile]);
 
@@ -112,10 +132,9 @@ const Dashboard = () => {
       setSearchQuery(result.suggestedSpecialization);
       
       if (profile) {
-        const { db, doc, updateDoc } = await import('../firebase');
-        await updateDoc(doc(db, 'users', profile.uid), {
+        await supabase.from('users').update({
           aiChecksCount: (profile.aiChecksCount || 0) + 1
-        });
+        }).eq('uid', profile.uid);
       }
 
       toast.success('AI Analysis complete! Recommended doctors shown.');
@@ -147,7 +166,7 @@ const Dashboard = () => {
 
   const handleMarkAllRead = async () => {
     if (profile) {
-      await markAllAsRead(profile.uid);
+      await supabase.from('notifications').update({ read: true }).eq('userId', profile.uid).eq('read', false);
       toast.success('All notifications marked as read');
     }
   };

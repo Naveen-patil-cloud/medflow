@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { db, doc, getDoc, addDoc, collection, query, where, onSnapshot } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { UserProfile, Appointment, Review } from '../types';
 import { motion } from 'framer-motion';
 import { Calendar as CalendarIcon, Clock, ChevronLeft, ShieldCheck, Star, MapPin, User, CheckCircle2, AlertCircle } from 'lucide-react';
@@ -9,7 +9,6 @@ import Calendar from 'react-calendar';
 import 'react-calendar/dist/Calendar.css';
 import { format, addDays, isBefore, startOfToday, getDay, parse, addMinutes } from 'date-fns';
 import { toast } from 'react-hot-toast';
-import { handleFirestoreError, OperationType } from '../lib/firebaseUtils';
 
 const Booking = () => {
   const { doctorId } = useParams();
@@ -29,25 +28,26 @@ const Booking = () => {
   useEffect(() => {
     const fetchDoctorData = async () => {
       if (!doctorId) return;
-      const docSnap = await getDoc(doc(db, 'users', doctorId));
-      if (docSnap.exists()) {
-        setDoctor(docSnap.data() as UserProfile);
+
+      // Fetch doctor profile
+      const { data: docData } = await supabase.from('users').select('*').eq('uid', doctorId).single();
+      if (docData) setDoctor(docData as UserProfile);
+
+      // Fetch availability  
+      const { data: availData } = await supabase.from('availability').select('*').eq('doctorId', doctorId).single();
+      if (availData) {
+        // Support both flat and nested slots format
+        const parsed = availData.weeklySchedule 
+          ? availData 
+          : { weeklySchedule: (availData.slots as any)?.weeklySchedule, blockedDates: (availData.slots as any)?.blockedDates };
+        setAvailability(parsed);
       }
 
-      const availabilitySnap = await getDoc(doc(db, 'availability', doctorId));
-      if (availabilitySnap.exists()) {
-        setAvailability(availabilitySnap.data());
-      }
-
-      const reviewsQuery = query(collection(db, 'reviews'), where('doctorId', '==', doctorId));
-      const unsubscribeReviews = onSnapshot(reviewsQuery, (snapshot) => {
-        setReviews(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Review)));
-      }, (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'reviews');
-      });
+      // Fetch reviews
+      const { data: reviewData } = await supabase.from('reviews').select('*').eq('doctorId', doctorId);
+      if (reviewData) setReviews(reviewData as Review[]);
 
       setLoading(false);
-      return () => unsubscribeReviews();
     };
     fetchDoctorData();
   }, [doctorId]);
@@ -56,20 +56,16 @@ const Booking = () => {
     if (!doctorId || !selectedDate) return;
 
     const dateStr = format(selectedDate, 'yyyy-MM-dd');
-    const q = query(
-      collection(db, 'appointments'),
-      where('doctorId', '==', doctorId),
-      where('date', '==', dateStr),
-      where('status', 'in', ['pending', 'confirmed'])
-    );
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      setBookedSlots(snapshot.docs.map(doc => doc.data().startTime));
-    }, (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'appointments');
-    });
-
-    return () => unsubscribe();
+    const fetchBooked = async () => {
+      const { data } = await supabase
+        .from('appointments')
+        .select('startTime')
+        .eq('doctorId', doctorId)
+        .eq('date', dateStr)
+        .in('status', ['pending', 'confirmed']);
+      if (data) setBookedSlots(data.map((d: any) => d.startTime));
+    };
+    fetchBooked();
   }, [doctorId, selectedDate]);
 
   const generateSlots = () => {
@@ -117,7 +113,7 @@ const Booking = () => {
         createdAt: new Date().toISOString(),
       };
 
-      await addDoc(collection(db, 'appointments'), appointment);
+      await supabase.from('appointments').insert(appointment);
       setSuccess(true);
       toast.success('Appointment booked successfully!');
     } catch (error) {

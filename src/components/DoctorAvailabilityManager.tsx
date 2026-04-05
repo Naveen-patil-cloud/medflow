@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { db, doc, getDoc, setDoc } from '../firebase';
+import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, Clock, Plus, Trash2, Save, AlertCircle, CheckCircle, X } from 'lucide-react';
@@ -36,19 +36,21 @@ const DoctorAvailabilityManager = () => {
 
     const fetchAvailability = async () => {
       try {
-        const docRef = doc(db, 'availability', profile.uid);
-        const docSnap = await getDoc(docRef);
+        const { data, error } = await supabase
+          .from('availability')
+          .select('*')
+          .eq('doctorId', profile.uid)
+          .single();
 
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          setWeeklySchedule(data.weeklySchedule || {});
-          setBlockedDates(data.blockedDates || []);
+        if (data && !error) {
+          setWeeklySchedule(data.weeklySchedule || (data.slots as any)?.weeklySchedule || {});
+          setBlockedDates(data.blockedDates || (data.slots as any)?.blockedDates || []);
         } else {
           // Initialize with default schedule
           const initialSchedule: WeeklySchedule = {};
           DAYS.forEach((day, index) => {
             initialSchedule[index.toString()] = {
-              enabled: index !== 0 && index !== 6, // Mon-Fri enabled by default
+              enabled: index !== 0 && index !== 6,
               slots: [
                 { start: '09:00', end: '12:00', type: 'morning' },
                 { start: '14:00', end: '17:00', type: 'evening' }
@@ -72,10 +74,9 @@ const DoctorAvailabilityManager = () => {
     if (!profile) return;
     setSaving(true);
     try {
-      await setDoc(doc(db, 'availability', profile.uid), {
+      await supabase.from('availability').upsert({
         doctorId: profile.uid,
-        weeklySchedule,
-        blockedDates,
+        slots: { weeklySchedule, blockedDates },
         updatedAt: new Date().toISOString()
       });
       toast.success('Availability updated successfully!');
